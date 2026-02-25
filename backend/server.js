@@ -24,7 +24,9 @@ app.use(
 app.use(express.json())
 
 // Initialize database
-const db = new Database(path.join(__dirname, 'todos.db'))
+const dbPath = path.join(__dirname, 'todos.db')
+console.log('Database path:', dbPath)
+const db = new Database(dbPath)
 
 console.log('Database initialized')
 
@@ -43,6 +45,15 @@ console.log('Database table created')
 // Routes
 app.get('/test', (req, res) => {
   res.json({ message: 'Server is working' })
+})
+
+app.get('/api/debug/todos', (req, res) => {
+  try {
+    const todos = db.prepare('SELECT * FROM todos ORDER BY created_at DESC').all()
+    res.json(todos)
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
 })
 
 app.get('/api/todos', (req, res) => {
@@ -81,11 +92,55 @@ app.post('/api/todos', (req, res) => {
 app.put('/api/todos/:id', (req, res) => {
   try {
     const { id } = req.params
-    const { done } = req.body
+    const { done, text } = req.body
 
-    db.prepare('UPDATE todos SET done = ? WHERE id = ?').run(done ? 1 : 0, id)
-    res.json({ success: true })
+    console.log(`PUT /api/todos/${id}`, { done, text })
+
+    // Build dynamic update query based on provided fields
+    const updates = []
+    const params = []
+
+    if (done !== undefined) {
+      updates.push('done = ?')
+      params.push(done ? 1 : 0)
+    }
+
+    if (text !== undefined) {
+      updates.push('text = ?')
+      params.push(text)
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'No fields to update' })
+    }
+
+    params.push(id)
+    const query = `UPDATE todos SET ${updates.join(', ')} WHERE id = ?`
+    console.log('Executing query:', query, 'with params:', params)
+
+    const result = db.prepare(query).run(...params)
+    console.log('Update result:', result)
+    console.log('Changes:', result.changes, 'Last row id:', result.lastInsertRowid)
+
+    // Fetch and return the updated todo to verify the update worked
+    const updatedTodo = db.prepare('SELECT id, text, done FROM todos WHERE id = ?').get(id)
+    console.log('Fetched updated todo from DB:', updatedTodo)
+
+    if (updatedTodo) {
+      res.json({
+        success: true,
+        todo: {
+          id: updatedTodo.id,
+          text: updatedTodo.text,
+          done: Boolean(updatedTodo.done),
+        },
+      })
+    } else {
+      console.warn('Todo not found after update!')
+      res.json({ success: false, error: 'Todo not found after update' })
+    }
   } catch (error) {
+    console.error('Error updating todo:', error)
     res.status(500).json({ error: error.message })
   }
 })
